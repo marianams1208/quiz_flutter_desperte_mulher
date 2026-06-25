@@ -1,10 +1,3 @@
-/*
-Nome: QuizPage
-Descrição: classe responsavel por modelar um widget para aprsentar na tela com diversas questões
-Autor: Silvano Malfatti
-Data: 13/06/2026
- */
-
 import 'package:flutter/material.dart';
 import '../../Models/question.dart';
 import '../../common/app_routes.dart';
@@ -20,37 +13,57 @@ class QuizPage extends StatefulWidget {
 
 class _QuizPageState extends State<QuizPage> {
   final QuizServer _server = QuizServer();
-  final ScrollController _scrollController = ScrollController();
 
   bool _isLoading = true;
-  bool _isLoadingNextPage = false;
+  bool _isChangingPage = false;
 
   int _currentPage = 1;
   int _lastPage = 1;
 
-  int _totalScore = 0;
-
   final List<Question> _questions = [];
+  final Map<int, Map<int, int>> _scoresByPage = {};
+
+  Map<int, int> get _currentPageScores {
+    return _scoresByPage[_currentPage] ?? {};
+  }
+
+  bool get _allCurrentQuestionsAnswered {
+    return _questions.isNotEmpty && _currentPageScores.length == _questions.length;
+  }
+
+  int get _totalScore {
+    int total = 0;
+
+    for (final pageScores in _scoresByPage.values) {
+      for (final score in pageScores.values) {
+        total += score;
+      }
+    }
+
+    return total;
+  }
+
+  double get _progress {
+    if (_lastPage == 0) return 0;
+    return _currentPage / _lastPage;
+  }
+
+  bool get _isLastPage {
+    return _currentPage == _lastPage;
+  }
 
   @override
   void initState() {
     super.initState();
-
-    _loadFirstPage();
-    _scrollController.addListener(_onScroll);
+    _loadPage(1);
   }
 
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
+  Future<void> _loadPage(int page) async {
+    setState(() {
+      _isLoading = true;
+    });
 
-  // =========================
-  // FIRST PAGE
-  // =========================
-  Future<void> _loadFirstPage() async {
-    final result = await _server.fetchQuestions(1);
+    final result = await _server.fetchQuestions(page);
 
     if (!mounted) return;
 
@@ -62,145 +75,321 @@ class _QuizPageState extends State<QuizPage> {
         ..clear()
         ..addAll(result.questions);
 
+      _scoresByPage.putIfAbsent(_currentPage, () => {});
       _isLoading = false;
     });
   }
 
-  // =========================
-  // SCROLL
-  // =========================
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    if (_isLoadingNextPage) return;
+  Future<void> _nextPage() async {
+    if (!_allCurrentQuestionsAnswered) return;
 
-    final position = _scrollController.position;
-
-    const threshold = 250.0;
-
-    if (position.pixels >= position.maxScrollExtent - threshold) {
-      _loadNextPage();
+    if (_isLastPage) {
+      _showResult();
+      return;
     }
-  }
-
-  // =========================
-  // NEXT PAGE
-  // =========================
-  Future<void> _loadNextPage() async {
-    if (_isLoadingNextPage) return;
-    if (_currentPage >= _lastPage) return;
 
     setState(() {
-      _isLoadingNextPage = true;
+      _isChangingPage = true;
     });
 
-    try {
-      final nextPage = _currentPage + 1;
+    final nextPage = _currentPage + 1;
+    final result = await _server.fetchQuestions(nextPage);
 
-      final result = await _server.fetchQuestions(nextPage);
+    if (!mounted) return;
 
-      if (!mounted) return;
-
-      setState(() {
-        _currentPage = result.page;
-        _lastPage = result.lastPage;
-
-        _questions.addAll(result.questions);
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoadingNextPage = false;
-        });
-      }
-    }
-  }
-
-  // =========================
-  // SCORE UPDATE
-  // =========================
-  void _addScore(int score) {
     setState(() {
-      _totalScore += score;
+      _currentPage = result.page;
+      _lastPage = result.lastPage;
+
+      _questions
+        ..clear()
+        ..addAll(result.questions);
+
+      _scoresByPage.putIfAbsent(_currentPage, () => {});
+      _isChangingPage = false;
     });
   }
 
-  // =========================
-  // NAV RESULT
-  // =========================
-  void _onShowResult() {
-    Navigator.pushNamed(
+  Future<void> _previousPage() async {
+    if (_currentPage <= 1) return;
+
+    setState(() {
+      _isChangingPage = true;
+    });
+
+    final previousPage = _currentPage - 1;
+    final result = await _server.fetchQuestions(previousPage);
+
+    if (!mounted) return;
+
+    setState(() {
+      _currentPage = result.page;
+      _lastPage = result.lastPage;
+
+      _questions
+        ..clear()
+        ..addAll(result.questions);
+
+      _scoresByPage.putIfAbsent(_currentPage, () => {});
+      _isChangingPage = false;
+    });
+  }
+
+  void _updateScore(int questionIndex, int score) {
+    setState(() {
+      _scoresByPage.putIfAbsent(_currentPage, () => {});
+      _scoresByPage[_currentPage]![questionIndex] = score;
+    });
+  }
+
+  void _showResult() {
+    Navigator.pushReplacementNamed(
       context,
       AppRoutes.resultPage,
       arguments: _totalScore,
     );
   }
 
-  // =========================
-  // BUILD
-  // =========================
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
       return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+        backgroundColor: Color(0xFFFFF4F7),
+        body: Center(
+          child: CircularProgressIndicator(
+            color: Color(0xFFD85C8A),
+          ),
+        ),
       );
     }
 
-    final isLastPage = _currentPage == _lastPage;
-
-    final baseCount = _questions.length;
-    final showLoadingCell = _isLoadingNextPage;
-    final showResultButton = isLastPage;
-
-    final totalItems = baseCount +
-        (showLoadingCell ? 1 : 0) +
-        (showResultButton ? 1 : 0);
-
     return Scaffold(
+      backgroundColor: const Color(0xFFFFF4F7),
       appBar: AppBar(
-        title: Text('Page $_currentPage / $_lastPage'),
+        automaticallyImplyLeading: false,
+        elevation: 0,
+        backgroundColor: const Color(0xFFFFF4F7),
+        centerTitle: true,
+        title: const Text(
+          'Desperte Mulher',
+          style: TextStyle(
+            color: Color(0xFF7A2445),
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
       ),
-      body: ListView.builder(
-        controller: _scrollController,
-        padding: const EdgeInsets.all(16),
-        itemCount: totalItems,
-        itemBuilder: (context, index) {
-          // LOADING CELL
-          if (showLoadingCell && index == baseCount) {
-            return const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: CircularProgressIndicator()),
-            );
-          }
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildHeader(),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                itemCount: _questions.length,
+                itemBuilder: (context, index) {
+                  return _buildQuestionCard(
+                    index: index,
+                    question: _questions[index],
+                  );
+                },
+              ),
+            ),
+            _buildBottomButtons(),
+          ],
+        ),
+      ),
+    );
+  }
 
-          // RESULT BUTTON
-          final resultIndex = baseCount + (showLoadingCell ? 1 : 0);
-
-          if (showResultButton && index == resultIndex) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 32),
-              child: Center(
-                child: ElevatedButton(
-                  onPressed: _onShowResult,
-                  child: const Text('Resultado'),
+  Widget _buildHeader() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFFD85C8A),
+            Color(0xFFB13B6B),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFFD85C8A).withOpacity(0.25),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Questionário de autoconhecimento',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 21,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Responda uma página por vez. Ao final, você verá seu resultado.',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: LinearProgressIndicator(
+                    value: _progress,
+                    minHeight: 9,
+                    backgroundColor: Colors.white.withOpacity(0.35),
+                    valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                  ),
                 ),
               ),
-            );
-          }
+              const SizedBox(width: 12),
+              Text(
+                '$_currentPage de $_lastPage',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
-          // QUESTION
-          final question = _questions[index];
+  Widget _buildQuestionCard({
+    required int index,
+    required Question question,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: const Color(0xFFF4C9D9),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: QuestionWidget(
+  key: ValueKey('page_${_currentPage}_question_$index'),
+  question: question,
+  selectedScore: _currentPageScores[index],
+  onChanged: (answer) {
+    _updateScore(index, answer.score);
+  },
+),
+    );
+  }
 
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 24),
-            child: QuestionWidget(
-              question: question,
-              onChanged: (answer) {
-                _addScore(answer.score);
-              },
+  Widget _buildBottomButtons() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.06),
+            blurRadius: 14,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          if (!_allCurrentQuestionsAnswered)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 10),
+              child: Text(
+                'Responda todas as perguntas desta página para continuar.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Color(0xFF7A2445),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
             ),
-          );
-        },
+          Row(
+            children: [
+              if (_currentPage > 1)
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _isChangingPage ? null : _previousPage,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFB13B6B),
+                      side: const BorderSide(
+                        color: Color(0xFFB13B6B),
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 15),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                    child: const Text(
+                      'Voltar',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              if (_currentPage > 1) const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: _allCurrentQuestionsAnswered && !_isChangingPage
+                      ? _nextPage
+                      : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFD85C8A),
+                    disabledBackgroundColor: Colors.grey.shade300,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
+                  child: _isChangingPage
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          _isLastPage ? 'Ver resultado' : 'Próxima página',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
